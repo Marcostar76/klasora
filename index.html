@@ -126,6 +126,27 @@ dialog::backdrop{background:rgba(10,20,25,.55)}
 @media(max-width:390px){.dashboard-stats{grid-template-columns:1fr 1fr}.dashboard-stats .stat>span:last-child{font-size:13px}}
 @media(prefers-reduced-motion:reduce){.dashboard-stats .stat-icon{animation:none!important}}
 
+
+/* Accès rapides : véritables boutons visuels du tableau de bord */
+.quick-title{display:flex;align-items:center;gap:10px;margin:4px 0 14px;font:700 21px var(--f-display)}
+.quick-title:before{content:"";width:7px;height:24px;border-radius:9px;background:var(--pencil)}
+.quick-actions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:0 0 24px}
+.quick-action{--accent:#247a62;--tint:rgba(36,122,98,.11);min-height:126px;border:1px solid var(--line);border-radius:18px;background:var(--card);color:var(--ink);padding:17px 14px;display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;text-align:left;cursor:pointer;box-shadow:0 5px 16px rgba(18,45,38,.055);transition:transform .2s ease,box-shadow .2s ease,border-color .2s ease}
+.quick-action:hover{transform:translateY(-5px);border-color:var(--accent);box-shadow:0 12px 24px rgba(18,45,38,.12)}
+.quick-action:active{transform:translateY(-1px) scale(.985)}
+.quick-action .qa-icon{width:54px;height:54px;border-radius:17px;display:grid;place-items:center;background:var(--tint);color:var(--accent);box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 4px 10px rgba(20,40,35,.06);transition:transform .25s ease}
+.quick-action:hover .qa-icon{transform:rotate(-7deg) scale(1.08)}
+.quick-action .qa-icon svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.quick-action strong{font:700 16px var(--f-display);margin-top:13px}
+.quick-action small{font-size:12px;color:var(--muted);margin-top:3px}
+.quick-action.green{--accent:#16835d;--tint:rgba(22,131,93,.13)}.quick-action.blue{--accent:#3475c5;--tint:rgba(52,117,197,.13)}.quick-action.gold{--accent:#ad7b00;--tint:rgba(242,183,5,.18)}.quick-action.violet{--accent:#7652bb;--tint:rgba(118,82,187,.13)}.quick-action.coral{--accent:#c65a4b;--tint:rgba(198,90,75,.13)}.quick-action.teal{--accent:#168a91;--tint:rgba(22,138,145,.13)}
+#nav button{display:flex;align-items:center;gap:11px;min-height:46px;border-radius:12px}
+#nav button svg{width:21px;height:21px;flex:none;padding:3px;border-radius:8px;background:rgba(255,255,255,.12)}
+#nav button[aria-current=page] svg{background:rgba(242,183,5,.2)}
+@media(max-width:900px){.quick-actions{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:600px){.quick-actions{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.quick-action{min-height:116px;padding:14px;border-radius:15px}.quick-action .qa-icon{width:48px;height:48px;border-radius:15px}.quick-action strong{font-size:15px}}
+@media(prefers-reduced-motion:reduce){.quick-action,.quick-action .qa-icon{transition:none}}
+
 /* Bulletin */
 #print-area{display:none}
 .sheet{background:#fff;color:#111;font-family:var(--f-body);padding:14mm 12mm;width:210mm;min-height:297mm;margin:0 auto;page-break-after:always}
@@ -649,6 +670,15 @@ const views = {
         <div class="stat"><span class="stat-icon mint" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 21V8l9-5 9 5v13M9 21v-7h6v7"/></svg></span><b>${cnt(S.classes.length)}</b><span>Classes</span></div>
         <div class="stat"><span class="stat-icon gold" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M17 11a3 3 0 1 0 0-6M18 14c2.4.5 3.5 2.4 3.5 5"/></svg></span><b>${cnt(S.students.length)}</b><span>Élèves</span></div>
         <div class="stat ringstat"><span class="stat-icon blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l2.5 5.2 5.7.8-4.1 4 .9 5.7-5-2.7-5 2.7.9-5.7-4.1-4 5.7-.8z"/></svg></span>${ring(pct)}<span>Élèves ayant 10 ou plus</span></div>
+      </div>
+      <h2 class="quick-title">Accès rapides</h2>
+      <div class="quick-actions">
+        <button class="quick-action green" data-a="nav" data-v="classes"><span class="qa-icon"><svg viewBox="0 0 24 24"><path d="M3 21V8l9-5 9 5v13M9 21v-7h6v7M3 9h18"/></svg></span><strong>Classes</strong><small>Organiser les classes</small></button>
+        <button class="quick-action blue" data-a="nav" data-v="students"><span class="qa-icon"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M17 11a3 3 0 1 0 0-6M18 14c2.4.5 3.5 2.4 3.5 5"/></svg></span><strong>Élèves</strong><small>Gérer les inscriptions</small></button>
+        <button class="quick-action gold" data-a="nav" data-v="subjects"><span class="qa-icon"><svg viewBox="0 0 24 24"><path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5zM4 4.5v17M8 6h8M8 10h8"/></svg></span><strong>Matières</strong><small>Gérer les coefficients</small></button>
+        <button class="quick-action violet" data-a="nav" data-v="grades"><span class="qa-icon"><svg viewBox="0 0 24 24"><path d="M4 19.5V4.5M4 19.5H21M8 16v-5M13 16V7M18 16V3"/></svg></span><strong>Saisie des notes</strong><small>Enregistrer les résultats</small></button>
+        <button class="quick-action coral" data-a="nav" data-v="bulletins"><span class="qa-icon"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM15 3v5h5M9 12h7M9 16h7"/></svg></span><strong>Bulletins</strong><small>Consulter et imprimer</small></button>
+        <button class="quick-action teal" data-a="nav" data-v="settings"><span class="qa-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.8 1.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5v.2h-2.6v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1-1.8-1.8.1-.1A1.7 1.7 0 0 0 8 15a1.7 1.7 0 0 0-1.5-1H6.3v-2.6h.2a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1 1.8-1.8.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.5v-.2H15v.2a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1 1.8 1.8-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.5 1h.2V14h-.2a1.7 1.7 0 0 0-1.5 1z"/></svg></span><strong>Paramètres</strong><small>Configurer l’établissement</small></button>
       </div>
       ${S.classes.length ? `
       <div class="grid2">
