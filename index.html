@@ -461,6 +461,23 @@ function isPrimary(c) {
   if (c.cycle === 'secondaire') return false;
   return PRIMARY_RE.test(plain(c.name));
 }
+function isCM12(c) { return !!c && /(^|[^a-z])CM\s*[-_.]?\s*[12](?![0-9])/i.test(plain(c.name)); }
+const HALF_COEF_SUBJECTS = ['etude de texte', 'histoire-geo', 'histoire-geographie', 'sciences', 'probleme', 'operations'];
+function isHalfCoefSubject(sub) {
+  const n = plain(sub?.name).toLowerCase().replace(/[’']/g, ' ').replace(/\s+/g, ' ').trim();
+  return HALF_COEF_SUBJECTS.includes(n);
+}
+function isCM12Over20Subject(c, sub) { return isCM12(c) && isHalfCoefSubject(sub); }
+function effectiveCoef(c, sub) { return isCM12(c) ? (isHalfCoefSubject(sub) ? 0.5 : 1) : (+sub.coef || 1); }
+function normalizedPrimaryMark(c, sub, mark) {
+  if (mark == null) return null;
+  // Les anciennes notes >10 des matières désormais sur 10 sont interprétées sur 20, sans modifier le stockage.
+  return (isCM12Over20Subject(c, sub) || mark > 10) ? mark / 2 : mark;
+}
+function displayPrimaryMark(c, sub, mark) {
+  if (mark == null) return null;
+  return (!isCM12Over20Subject(c, sub) && mark > 10) ? mark / 2 : mark;
+}
 function termAvg(g, primary) {
   if (!g) return null;
   if (primary) return num(g.c);
@@ -476,24 +493,37 @@ function subjAvg(studentId, subjectId, term) {
   if (term === 'A') return mean(['1', '2', '3'].map(t => termAvg(g[t], p)).filter(x => x !== null));
   return termAvg(g[term], p);
 }
-function mention(avg) {
+function mention(avg, scale = 20) {
   if (avg == null) return '';
-  if (avg >= 16) return 'Très bien';
-  if (avg >= 14) return 'Bien';
-  if (avg >= 12) return 'Assez bien';
-  if (avg >= 10) return 'Passable';
-  if (avg >= 8) return 'Insuffisant';
-  return 'Faible';
+  // Le secondaire conserve exactement son ancienne grille sur 20.
+  if (scale !== 10) {
+    if (avg >= 16) return 'Très bien';
+    if (avg >= 14) return 'Bien';
+    if (avg >= 12) return 'Assez bien';
+    if (avg >= 10) return 'Passable';
+    if (avg >= 8) return 'Insuffisant';
+    return 'Faible';
+  }
+  if (avg >= 10) return 'Excellent';
+  if (avg >= 9) return 'Très bien';
+  if (avg >= 8) return 'Bien';
+  if (avg >= 6) return 'Assez bien';
+  if (avg >= 5) return 'Passable';
+  if (avg >= 3) return 'Insuffisant';
+  return 'Très insuffisant';
 }
 function classResults(classId, term) {
   const subs = S.subjects.filter(s => s.classId === classId);
   const studs = S.students.filter(s => s.classId === classId).sort((a, b) => (a.nom + a.prenom).localeCompare(b.nom + b.prenom, 'fr'));
   const rows = studs.map(st => {
     let tot = 0, coefs = 0;
+    const c = S.classes.find(x => x.id === classId), primary = isPrimary(c);
     const lines = subs.map(sub => {
       const m = subjAvg(st.id, sub.id, term);
-      if (m !== null) { tot += m * sub.coef; coefs += +sub.coef; }
-      return { sub, m };
+      const coef = primary ? effectiveCoef(c, sub) : (+sub.coef || 1);
+      const calcMark = primary ? normalizedPrimaryMark(c, sub, m) : m;
+      if (calcMark !== null) { tot += calcMark * coef; coefs += coef; }
+      return { sub, m, calcMark, coef };
     });
     return { st, lines, tot, coefs, avg: coefs ? tot / coefs : null };
   });
@@ -504,7 +534,7 @@ function classResults(classId, term) {
   const subjMeans = {};
   subs.forEach(sub => { subjMeans[sub.id] = mean(rows.map(r => r.lines.find(l => l.sub.id === sub.id).m).filter(x => x !== null)); });
   return { subs, rows, classAvg: mean(avgs), max: avgs.length ? Math.max(...avgs) : null, min: avgs.length ? Math.min(...avgs) : null,
-    success: avgs.length ? avgs.filter(a => a >= 10).length / avgs.length : null, subjMeans };
+    success: avgs.length ? avgs.filter(a => a >= (isPrimary(S.classes.find(c => c.id === classId)) ? 5 : 10)).length / avgs.length : null, subjMeans };
 }
 
 /* ---------- Interface : outils ---------- */
@@ -569,8 +599,8 @@ const views = {
     const rows = S.classes.map(c => { const r = classResults(c.id, t); const top = r.rows.filter(x => x.rank === 1)[0]; return { c, r, top, n: r.rows.length }; });
     const all = rows.flatMap(x => x.r.rows.filter(y => y.avg != null));
     const global = mean(all.map(y => y.avg));
-    const pct = all.length ? all.filter(y => y.avg >= 10).length / all.length : null;
-    const weak = rows.flatMap(x => x.r.rows.filter(y => y.avg != null && y.avg < 8).map(y => ({ ...y, cn: x.c.name }))).sort((a, b) => a.avg - b.avg).slice(0, 8);
+    const pct = all.length ? all.filter(y => y.avg >= (isPrimary(y.st && S.classes.find(c => c.id === y.st.classId)) ? 5 : 10)).length / all.length : null;
+    const weak = rows.flatMap(x => x.r.rows.filter(y => y.avg != null && y.avg < (isPrimary(x.c) ? 4 : 8)).map(y => ({ ...y, cn: x.c.name }))).sort((a, b) => a.avg - b.avg).slice(0, 8);
     const hr = new Date().getHours(), hello = hr >= 5 && hr < 18 ? 'Bonjour' : 'Bonsoir';
     const nGrades = Object.values(S.grades).reduce((n, g) => n + Object.values(g).reduce((m, sg) => m + Object.values(sg).reduce((k, tg) => k + ['d1', 'd2', 'c'].filter(f => num(tg[f]) !== null).length, 0), 0), 0);
     const steps = [['Créer une classe', S.classes.length > 0, 'classes'], ['Définir les matières', S.subjects.length > 0, 'subjects'], ['Inscrire les élèves', S.students.length > 0, 'students'], ['Saisir des notes', nGrades > 0, 'grades'], ['Éditer les bulletins', all.length > 0, 'bulletins']];
@@ -635,17 +665,20 @@ const views = {
     const subs = S.subjects.filter(s => s.classId === ui.classId);
     if (!subs.find(s => s.id === ui.subjectId)) ui.subjectId = subs[0]?.id || '';
     const studs = S.students.filter(s => s.classId === ui.classId).sort((a, b) => (a.nom + a.prenom).localeCompare(b.nom + b.prenom, 'fr'));
-    const head = `<div class="head"><div><h1>Saisie des notes</h1><p>Notes sur 20. L’enregistrement est automatique.</p></div>
+    const selectedClass = S.classes.find(c => c.id === ui.classId);
+    const selectedSub = subs.find(s => s.id === ui.subjectId);
+    const noteMax = isPrimary(selectedClass) ? (isCM12Over20Subject(selectedClass, selectedSub) ? 20 : 10) : 20;
+    const head = `<div class="head"><div><h1>Saisie des notes</h1><p>Notes sur ${noteMax}. L’enregistrement est automatique.</p></div>
       <div class="bar">${classSelect()}${termSelect(false)}<label>Matière<select data-bind="subjectId">${subs.map(s => `<option value="${s.id}" ${ui.subjectId === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label></div></div>`;
     if (!subs.length || !studs.length) return head + `<div class="panel"><div class="empty"><strong>${!subs.length ? 'Cette classe n’a pas de matière' : 'Cette classe n’a pas d’élève'}</strong>Complétez-la avant de saisir des notes.</div></div>`;
     const prim = isPrimary(S.classes.find(c => c.id === ui.classId));
     const wd = +S.school.wDev, wc = +S.school.wCompo;
-    const inp = (st, g, k, label) => `<input class="grade ${num(g[k]) !== null && (num(g[k]) < 0 || num(g[k]) > 20) ? 'bad' : ''}" type="number" inputmode="decimal" min="0" max="20" step="0.25" value="${g[k] ?? ''}" data-g="${st.id}|${k}" aria-label="${esc(label + ' de ' + st.nom + ' ' + st.prenom)}">`;
+    const inp = (st, g, k, label) => { const oldValue = num(g[k]); const shownValue = prim && oldValue !== null ? displayPrimaryMark(selectedClass, selectedSub, oldValue) : g[k]; return `<input class="grade ${shownValue !== null && shownValue !== '' && (Number(shownValue) < 0 || Number(shownValue) > noteMax) ? 'bad' : ''}" type="number" inputmode="decimal" min="0" max="${noteMax}" step="0.25" value="${shownValue ?? ''}" data-g="${st.id}|${k}" aria-label="${esc(label + ' de ' + st.nom + ' ' + st.prenom)}">`; };
     if (prim) return head + `<div class="panel"><div class="scroll"><table><thead><tr><th>Élève</th><th class="n">Note de composition</th></tr></thead><tbody>${studs.map(st => {
       const g = ((S.grades[st.id] || {})[ui.subjectId] || {})[ui.term] || {};
       return `<tr><td>${esc(st.nom + ' ' + st.prenom)}</td><td class="n">${inp(st, g, 'c', 'Composition')}</td></tr>`;
     }).join('')}</tbody></table></div></div>
-    <p class="hint">Classe du primaire : il n’y a pas de devoirs. Seule la note de composition de chaque trimestre est saisie, et elle devient la note de la matière.</p>`;
+    <p class="hint">Classe du primaire : pas de devoirs. La composition est saisie sur ${noteMax}. ${isCM12(selectedClass) ? 'Les cinq matières spéciales sont sur 20 avec coefficient 0,5 ; les autres sont sur 10 avec coefficient 1.' : 'Les matières sont notées sur 10.'} La moyenne générale est calculée sur 10.</p>`;
     return head + `<div class="panel"><div class="scroll"><table><thead><tr><th>Élève</th><th class="n">Devoir 1</th><th class="n">Devoir 2</th><th class="n">Composition</th><th class="n">Moyenne</th></tr></thead><tbody>${studs.map(st => {
       const g = ((S.grades[st.id] || {})[ui.subjectId] || {})[ui.term] || {};
       const m = termAvg(g, false);
@@ -677,7 +710,7 @@ const views = {
       <div class="stat"><b>${fmt(R.max)}</b><span>Meilleure moyenne</span></div>
       <div class="stat"><b>${fmt(R.min)}</b><span>Plus faible moyenne</span></div>
       <div class="stat"><b>${R.success == null ? '–' : Math.round(R.success * 100) + ' %'}</b><span>Taux de réussite</span></div></div>
-    <div class="panel"><h2>Classement — ${termLabel(ui.term)}</h2><div class="scroll"><table><thead><tr><th class="n">Rang</th><th>Élève</th><th class="n">Moyenne</th><th>Mention</th><th></th></tr></thead><tbody>${sorted.map(r => `<tr><td class="n">${r.rank ?? '–'}</td><td>${esc(r.st.nom + ' ' + r.st.prenom)}</td><td class="${cls(r.avg)}">${fmt(r.avg)}</td><td>${r.avg == null ? '' : `<span class="pill ${r.avg >= 10 ? 'ok' : 'ko'}">${mention(r.avg)}</span>`}</td><td class="acts"><button class="ghost mini" data-a="comment" data-id="${r.st.id}">Observation</button><button class="primary mini" data-a="preview" data-id="${r.st.id}">Voir le bulletin</button><button class="ghost mini" data-a="pdfOne" data-id="${r.st.id}">PDF</button></td></tr>`).join('')}</tbody></table></div></div>`;
+    <div class="panel"><h2>Classement — ${termLabel(ui.term)}</h2><div class="scroll"><table><thead><tr><th class="n">Rang</th><th>Élève</th><th class="n">Moyenne</th><th>Mention</th><th></th></tr></thead><tbody>${sorted.map(r => `<tr><td class="n">${r.rank ?? '–'}</td><td>${esc(r.st.nom + ' ' + r.st.prenom)}</td><td class="${cls(r.avg)}">${fmt(r.avg)}</td><td>${r.avg == null ? '' : `<span class="pill ${r.avg >= (isPrimary(S.classes.find(c => c.id === ui.classId)) ? 5 : 10) ? 'ok' : 'ko'}">${mention(r.avg, isPrimary(S.classes.find(c => c.id === ui.classId)) ? 10 : 20)}</span>`}</td><td class="acts"><button class="ghost mini" data-a="comment" data-id="${r.st.id}">Observation</button><button class="primary mini" data-a="preview" data-id="${r.st.id}">Voir le bulletin</button><button class="ghost mini" data-a="pdfOne" data-id="${r.st.id}">PDF</button></td></tr>`).join('')}</tbody></table></div></div>`;
   },
 
   settings() {
@@ -719,11 +752,15 @@ function sheetHTML(R, row, T) {
   const lines = row.lines.map(l => {
     const g = (S.grades[row.st.id] || {})[l.sub.id] || {};
     const cells = prim
-      ? (annual ? ['1', '2', '3'].map(t => `<td>${nt((g[t] || {}).c)}</td>`).join('') : `<td>${nt((g[ui.term] || {}).c)}</td>`)
+      ? (annual ? ['1', '2', '3'].map(t => `<td>${nt(displayPrimaryMark(c, l.sub, num((g[t] || {}).c)))}</td>`).join('') : `<td>${nt(displayPrimaryMark(c, l.sub, num((g[ui.term] || {}).c)))}</td>`)
       : annual
       ? ['1', '2', '3'].map(t => { const x = g[t] || {}, m = termAvg(g[t]); return `<td>${nt(x.d1)}</td><td>${nt(x.d2)}</td><td>${nt(x.c)}</td><td class="${m != null && m < 10 ? 'red' : ''}"><b>${fmt(m)}</b></td>`; }).join('')
       : (() => { const t = g[ui.term] || {}; return `<td>${nt(t.d1)}</td><td>${nt(t.d2)}</td><td>${nt(t.c)}</td>`; })();
-    return `<tr><td class="l">${esc(l.sub.name)}</td>${cells}${prim && !annual ? '' : `<td class="${l.m != null && l.m < 10 ? 'red' : ''}"><b>${fmt(l.m)}</b></td>`}<td>${l.sub.coef}</td><td>${l.m == null ? '–' : fmt(l.m * l.sub.coef)}</td><td>${mention(l.m)}</td></tr>`;
+    const scale = prim ? (isCM12Over20Subject(c, l.sub) ? 20 : 10) : 20;
+    const shownMark = prim ? displayPrimaryMark(c, l.sub, l.m) : l.m;
+    const displayCoef = prim ? effectiveCoef(c, l.sub) : l.sub.coef;
+    const weighted = l.calcMark == null ? null : l.calcMark * displayCoef;
+    return `<tr><td class="l">${esc(l.sub.name)}</td>${cells}${prim && !annual ? '' : `<td class="${l.m != null && (scale === 10 ? l.m < 5 : l.m < 10) ? 'red' : ''}"><b>${fmt(shownMark)}</b></td>`}<td>${displayCoef}</td><td>${weighted == null ? '–' : fmt(weighted)}</td><td>${mention(prim ? l.calcMark : l.m, prim ? 10 : 20)}</td></tr>`;
   }).join('');
   const head = prim
     ? (annual
@@ -734,9 +771,9 @@ function sheetHTML(R, row, T) {
     : `<tr><th>Matière</th><th>Dev. 1</th><th>Dev. 2</th><th>Compo.</th><th>Moy.</th><th>Coef.</th><th>Moy. × coef.</th><th>Appréciation</th></tr>`;
   const rk = r => r == null ? '–' : r + (r === 1 ? 'er' : 'e');
   const recap = annual ? `<h3 class="rt">Résultats par période</h3><table class="recap"><thead><tr><th></th><th>Moyenne générale</th><th>Rang</th><th>Moyenne de classe</th><th>Premier</th><th>Dernier</th><th>Mention</th></tr></thead><tbody>${
-    ['1', '2', '3'].map(t => { const Rt = T[t], rt = Rt.rows.find(x => x.st.id === row.st.id); return `<tr><td class="l">Trimestre ${t}</td><td class="${rt.avg != null && rt.avg < 10 ? 'red' : ''}"><b>${fmt(rt.avg)}</b></td><td>${rk(rt.rank)} / ${Rt.rows.length}</td><td>${fmt(Rt.classAvg)}</td><td>${fmt(Rt.max)}</td><td>${fmt(Rt.min)}</td><td>${mention(rt.avg)}</td></tr>`; }).join('')
-  }<tr class="total"><td class="l">Année complète</td><td class="${row.avg != null && row.avg < 10 ? 'red' : ''}">${fmt(row.avg)}</td><td>${rk(row.rank)} / ${R.rows.length}</td><td>${fmt(R.classAvg)}</td><td>${fmt(R.max)}</td><td>${fmt(R.min)}</td><td>${mention(row.avg)}</td></tr></tbody></table>`
-  : `<div class="sum"><div><b class="${row.avg != null && row.avg < 10 ? 'red' : ''}">${fmt(row.avg)}</b>Moyenne générale</div><div><b>${rk(row.rank)}</b>Rang sur ${R.rows.length}</div><div><b>${fmt(R.classAvg)}</b>Moyenne de classe</div><div><b>${mention(row.avg) || '–'}</b>Mention</div></div>
+    ['1', '2', '3'].map(t => { const Rt = T[t], rt = Rt.rows.find(x => x.st.id === row.st.id); return `<tr><td class="l">Trimestre ${t}</td><td class="${rt.avg != null && rt.avg < (prim ? 5 : 10) ? 'red' : ''}"><b>${fmt(rt.avg)}</b></td><td>${rk(rt.rank)} / ${Rt.rows.length}</td><td>${fmt(Rt.classAvg)}</td><td>${fmt(Rt.max)}</td><td>${fmt(Rt.min)}</td><td>${mention(rt.avg, prim ? 10 : 20)}</td></tr>`; }).join('')
+  }<tr class="total"><td class="l">Année complète</td><td class="${row.avg != null && row.avg < (prim ? 5 : 10) ? 'red' : ''}">${fmt(row.avg)}</td><td>${rk(row.rank)} / ${R.rows.length}</td><td>${fmt(R.classAvg)}</td><td>${fmt(R.max)}</td><td>${fmt(R.min)}</td><td>${mention(row.avg, prim ? 10 : 20)}</td></tr></tbody></table>`
+  : `<div class="sum"><div><b class="${row.avg != null && row.avg < (prim ? 5 : 10) ? 'red' : ''}">${fmt(row.avg)}</b>Moyenne générale</div><div><b>${rk(row.rank)}</b>Rang sur ${R.rows.length}</div><div><b>${fmt(R.classAvg)}</b>Moyenne de classe</div><div><b>${mention(row.avg, prim ? 10 : 20) || '–'}</b>Mention</div></div>
     <div class="sum two"><div><b>${fmt(R.max)}</b>Moyenne du premier</div><div><b>${fmt(R.min)}</b>Moyenne du dernier</div></div>`;
   const comment = S.comments[row.st.id + '|' + ui.term] || '';
   return `<section class="sheet ${annual && !prim ? 'land' : ''}"><header><div><h1>${esc(s.name)}</h1><div class="meta">${esc(s.city)}</div></div><div class="meta" style="text-align:right">Année scolaire ${esc(s.year)}<br>Classe : ${esc(c?.name)}<br>Effectif : ${R.rows.length}</div></header>
@@ -810,8 +847,8 @@ function exportCsv() {
   if (!R.rows.length) return toast('Aucun résultat à exporter.');
   const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   const f = x => x == null ? '' : String(r2(x)).replace('.', ',');
-  const head = ['Rang', 'Matricule', 'Nom', 'Prénom(s)', 'Sexe', ...R.subs.map(x => `${x.name} (coef ${x.coef})`), 'Total', 'Moyenne générale', 'Mention'];
-  const body = [...R.rows].sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999)).map(r => [r.rank ?? '', r.st.matricule, r.st.nom, r.st.prenom, r.st.sexe, ...r.lines.map(l => f(l.m)), f(r.tot), f(r.avg), mention(r.avg)]);
+  const head = ['Rang', 'Matricule', 'Nom', 'Prénom(s)', 'Sexe', ...R.subs.map(x => `${x.name} (coef ${isPrimary(c) ? effectiveCoef(c, x) : x.coef})`), 'Total', 'Moyenne générale', 'Mention'];
+  const body = [...R.rows].sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999)).map(r => [r.rank ?? '', r.st.matricule, r.st.nom, r.st.prenom, r.st.sexe, ...r.lines.map(l => f(l.m)), f(r.tot), f(r.avg), mention(r.avg, isPrimary(c) ? 10 : 20)]);
   const csv = '\uFEFF' + [head, ...body].map(r => r.map(q).join(';')).join('\r\n');
   saveFile(`Resultats_${safe(c?.name || 'classe')}_${ui.term === 'A' ? 'Annee' : 'T' + ui.term}.csv`, new Blob([csv], { type: 'text/csv;charset=utf-8' })).then(ok => ok && toast('Fichier prêt.'));
 }
