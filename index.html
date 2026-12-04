@@ -692,7 +692,7 @@ const views = {
       <label>Poids de la composition (hors primaire)<input name="wCompo" type="number" min="0" step="0.5" value="${s.wCompo}"></label>
       <div class="full row end"><button class="primary">Enregistrer</button></div></form></div>
     <div class="panel"><h2>Sauvegarde</h2><div class="set"><p class="hint full">Les données restent dans ce navigateur. Exportez régulièrement un fichier de sauvegarde, il permet aussi de passer d’un ordinateur à un autre.</p>
-      <div class="full row"><button class="ghost" data-a="exportJson">Exporter la sauvegarde</button><button class="ghost" data-a="importJson">Importer une sauvegarde</button><button class="ghost" data-a="demo">Charger des données d’exemple</button><button class="danger" data-a="reset">Tout effacer</button></div></div></div>`;
+      <div class="full row"><button class="ghost" data-a="exportJson">Exporter la sauvegarde</button><button class="ghost" data-a="importJson">Importer une sauvegarde</button><button class="ghost" data-a="demo">Charger des données d’exemple</button><button class="danger" data-a="reset" disabled title="Fonction désactivée pour protéger les données">Effacement désactivé</button></div></div></div>`;
   }
 };
 
@@ -853,7 +853,7 @@ const A = {
   printAll: () => printSheets(null),
   exportJson: () => saveFile(`klasora-sauvegarde-${new Date().toISOString().slice(0, 10)}.json`, new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' })),
   importJson: () => $('#fileJson').click(),
-  reset: () => { if (!confirm('Effacer toutes les données de ce navigateur ? Cette action est définitive.')) return; S = defaults(); ui.classId = ''; save(); render(); toast('Données effacées.'); },
+  reset: () => { toast('L’effacement global est désactivé pour protéger les données scolaires.'); },
   demo: () => {
     if (S.classes.length && !confirm('Ajouter les données d’exemple aux données existantes ?')) return;
     const noms = ['Ouédraogo', 'Sawadogo', 'Kaboré', 'Traoré', 'Zongo', 'Compaoré', 'Ilboudo', 'Sankara', 'Nikiéma', 'Tapsoba'];
@@ -1196,16 +1196,22 @@ const Remote = {
     const iv = setInterval(cb, 12000);
     return () => { clearInterval(iv); sb.removeChannel(ch); };
   },
-  async cloudLoad() { const { data } = await sb.from('school_data').select('data').maybeSingle(); return data ? data.data : null; },
-  async cloudSave(d) {
-    const { data: { session } } = await sb.auth.getSession(); if (!session) return;
-    await sb.from('school_data').upsert({ user_id: session.user.id, data: d, updated_at: new Date().toISOString() });
+  async cloudLoad() {
+    const { data, error } = await sb.from('school_data').select('data').maybeSingle();
+    if (error) throw err('cloud_read', 'Impossible de lire les données scolaires sur Supabase. Aucune donnée locale ne sera envoyée. Vérifiez la connexion puis réessayez.');
+    return data ? data.data : null;
   },
-  async adminLogin(pw) { await rpc('admin_login', { p_password: pw }); return true; },
-  async adminList(pw) { const d = await rpc('admin_list_users', { p_password: pw }); return (d.users || []).map(toUser).sort((a, b) => b.createdAt - a.createdAt); },
-  async adminSetStatus(pw, id, status) { await rpc('admin_set_status', { p_password: pw, p_user: id, p_status: status }); },
-  async adminDelete(pw, id) { await rpc('admin_delete_user', { p_password: pw, p_user: id }); },
-  async adminChangePw(oldPw, newPw) { if (!adminPwOk(newPw)) throw err('weak', 'Mot de passe trop faible.'); await rpc('admin_change_password', { p_old: oldPw, p_new: newPw }); },
+  async cloudSave(d) {
+    const { data: { session } } = await sb.auth.getSession();
+    if (!session) throw err('session', 'Session expirée : sauvegarde distante annulée.');
+    const { error } = await sb.from('school_data').upsert({ user_id: session.user.id, data: d, updated_at: new Date().toISOString() });
+    if (error) throw err('cloud_write', 'Échec de la synchronisation avec Supabase. Vos données locales sont conservées. Réessayez.');
+  },
+  async adminLogin() { await rpc('klasora_admin_check'); return true; },
+  async adminList() { const d = await rpc('admin_list_users'); return (d.users || []).map(toUser).sort((a, b) => b.createdAt - a.createdAt); },
+  async adminSetStatus(pw, id, status) { await rpc('admin_set_user_status', { p_user: id, p_status: status }); },
+  async adminDelete() { throw err('disabled', 'La suppression définitive des comptes est désactivée pour protéger les données scolaires.'); },
+  async adminChangePw() { throw err('unsupported', 'Le changement de mot de passe administrateur doit être géré par le fournisseur d’authentification.'); },
   adminLog() { return []; }
 };
 const API = REMOTE ? Remote : Local;
@@ -1378,8 +1384,16 @@ function watch(u) {
 }
 async function enter(u, flash) {
   let cloud = null;
-  if (REMOTE) { try { cloud = await API.cloudLoad(); } catch {} }
-  let t; KApp.onSave = REMOTE ? d => { clearTimeout(t); t = setTimeout(() => API.cloudSave(d).catch(() => {}), 1200); } : null;
+  if (REMOTE) {
+    try { cloud = await API.cloudLoad(); }
+    catch (e) {
+      KApp.stop();
+      showAuth();
+      authAlert(e.message || 'Synchronisation impossible. Vos données ne seront pas remplacées.');
+      return;
+    }
+  }
+  let t; KApp.onSave = REMOTE ? d => { clearTimeout(t); t = setTimeout(() => API.cloudSave(d).catch(e => KApp.toast(e.message || 'Échec de synchronisation. Réessayez.')), 1200); } : null;
   KApp.start(u, cloud);
   hideAuth(); renderUserBox(); loadNotifs();
   if (flash === 'existing') KApp.toast('Vous aviez déjà un compte : connexion effectuée.');
@@ -1443,11 +1457,13 @@ function renderAdmin(flash) {
   const body = $('#aBody'), lock = $('#aLock');
   if (!adm.pw) {
     lock.hidden = true;
-    body.innerHTML = `<form class="k-gate" data-aform="gate" autocomplete="off"><div class="k-state lockic">${ic('lock', 32)}</div><h3>Accès protégé</h3><p class="k-lead">Seul l’administrateur peut ouvrir cet espace. Saisissez le mot de passe.</p>
-      <label class="k-field"><span>Mot de passe administrateur</span><div class="k-in"><input name="pw" type="password" required autocomplete="current-password" spellcheck="false"><button type="button" class="k-eye" data-eye>Afficher</button></div></label>
+    body.innerHTML = `<form class="k-gate" data-aform="gate" autocomplete="off"><div class="k-state lockic">${ic('lock', 32)}</div><h3>Accès protégé</h3>
+      <p class="k-lead">${REMOTE ? 'Votre compte connecté sera vérifié directement par Supabase. Seul un administrateur approuvé peut ouvrir cet espace.' : 'Seul l’administrateur peut ouvrir cet espace. Saisissez le mot de passe.'}</p>
+      ${REMOTE ? '<input name="pw" type="hidden" value="session-admin">' : '<label class="k-field"><span>Mot de passe administrateur</span><div class="k-in"><input name="pw" type="password" required autocomplete="current-password" spellcheck="false"><button type="button" class="k-eye" data-eye>Afficher</button></div></label>'}
       <div class="k-alert" id="gateAlert" role="alert" ${flash ? '' : 'hidden'}>${esc(flash || '')}</div>
-      <button class="primary k-wide" type="submit">Déverrouiller</button></form>`;
-    setTimeout(() => { const i = body.querySelector('input'); if (i) i.focus(); }, 60); return;
+      <button class="primary k-wide" type="submit">${REMOTE ? 'Vérifier mon compte' : 'Déverrouiller'}</button></form>`;
+    if (!REMOTE) setTimeout(() => { const i = body.querySelector('input'); if (i) i.focus(); }, 60);
+    return;
   }
   lock.hidden = false;
   const np = adm.users.filter(u => u.status === 'pending').length;
@@ -1463,7 +1479,7 @@ function urow(u, withDelete) {
   const acts = u.status === 'pending' ? `<button class="primary mini" data-aact="approved">Valider</button><button class="danger mini" data-aact="rejected">Refuser</button>`
     : u.status === 'approved' ? `<button class="danger mini" data-aact="rejected">Révoquer</button>` : `<button class="primary mini" data-aact="approved">Valider</button>`;
   return `<div class="k-urow" data-id="${esc(u.id)}"><div class="ava sm">${esc(initial(u.name))}</div><div class="k-uinfo"><b>${esc(u.name)}</b><small>${ic(u.method, 14)} ${esc(u.identifier)} · ${fmtDate(u.createdAt)}</small></div>
-    <span class="pill ${cls}">${lab}</span><div class="k-uact">${acts}${withDelete ? `<button class="ghost mini" data-aact="delete">Supprimer</button>` : ''}</div></div>`;
+    <span class="pill ${cls}">${lab}</span><div class="k-uact">${acts}</div></div>`;
 }
 function renderAdminList() {
   const el = $('#aList'); if (!el) return;
@@ -1484,14 +1500,8 @@ function renderAdminList() {
 }
 function secHTML() {
   const log = API.adminLog();
-  return `<form class="k-secform" data-aform="pw" autocomplete="off"><h3>Changer le mot de passe</h3>
-    ${field('old', 'Mot de passe actuel', { type: 'password', ac: 'current-password', eye: true })}
-    ${field('nw', 'Nouveau mot de passe', { type: 'password', ac: 'new-password', hint: '10 caractères min. : majuscule, minuscule, chiffre et symbole', eye: true })}
-    <div class="k-meter" aria-hidden="true"><i></i><i></i><i></i><i></i><span></span></div>
-    ${field('nw2', 'Confirmer le nouveau mot de passe', { type: 'password', ac: 'new-password' })}
-    <div class="k-alert" id="pwAlert" role="alert" hidden></div>
-    <button class="primary" type="submit">Enregistrer le nouveau mot de passe</button></form>
-    <div class="k-secinfo"><h3>Protection</h3><ul><li>Verrouillage après 5 essais incorrects (15 min).</li><li>Verrouillage automatique après 5 min d’inactivité.</li><li>Le mot de passe n’est jamais enregistré en clair.</li></ul></div>
+  return `<div class="k-secinfo"><h3>Authentification administrateur</h3><p>Dans le mode Supabase, les droits administrateur sont vérifiés par le serveur à partir de votre compte connecté. Le changement de mot de passe se fait auprès de Google, GitHub ou du fournisseur de connexion utilisé.</p></div>
+    <div class="k-secinfo"><h3>Protection de session</h3><ul><li>Vérification des droits administrateur par Supabase.</li><li>Verrouillage automatique de l’interface après 5 minutes d’inactivité.</li><li>Les actions sensibles sont contrôlées côté serveur.</li></ul></div>
     ${log.length ? `<div class="k-secinfo"><h3>Journal</h3><ul class="k-log">${log.slice(0, 12).map(l => `<li><small>${fmtDate(l.at)}</small> ${esc(l.msg)}</li>`).join('')}</ul></div>` : ''}`;
 }
 async function loadUsers(silent) {
@@ -1515,12 +1525,12 @@ async function adminGate(form, ev) {
   }
 }
 async function adminDecide(id, action, btn) {
-  if (action === 'delete' && !confirm('Supprimer définitivement ce compte et ses données ?')) return;
+  if (action === 'delete') { KApp.toast('La suppression définitive des comptes est désactivée pour protéger les données.'); return; }
   setBusy(btn, true);
   try {
-    if (action === 'delete') await API.adminDelete(adm.pw, id); else await API.adminSetStatus(adm.pw, id, action);
+    await API.adminSetStatus(adm.pw, id, action);
     await loadUsers(true);
-    KApp.toast(action === 'approved' ? 'Souscription validée. L’utilisateur est notifié.' : action === 'rejected' ? 'Accès refusé. L’utilisateur est notifié.' : 'Compte supprimé.');
+    KApp.toast(action === 'approved' ? 'Souscription validée. L’utilisateur est notifié.' : 'Accès refusé. L’utilisateur est notifié.');
   } catch (e) { setBusy(btn, false); if (e.code === 'invalid' || e.code === 'locked') lockAdmin(e.message); else KApp.toast(e.message); }
 }
 async function adminChangePw(form, ev) {
